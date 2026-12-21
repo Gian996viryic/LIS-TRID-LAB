@@ -136,7 +136,44 @@ export default function PosMeson({ onClose, onSuccess, listaConvenios }) {
         setRegistroProcedencia(data.cliente.procedencia || "AMBULATORIO");
       }
 
-      if (data.items && Array.isArray(data.items)) setCarritoExamenes(data.items);
+      // ✅ CORRECCIÓN: Hidratar los exámenes desde la tabla 'examenes' usando sus códigos
+      if (data.items && Array.isArray(data.items)) {
+        const codigos = data.items
+          .map(it => String(it.codigo || "").trim().toUpperCase())
+          .filter(Boolean);
+
+        if (codigos.length > 0) {
+          const { data: examenesDB, error: errEx } = await supabase
+            .from('examenes')
+            .select(`
+              id, codigo, articulo, precio_normal, precio_convenio, orden_impresion,
+              lab_areas (nombre)
+            `)
+            .in('codigo', codigos);
+
+          if (errEx) throw errEx;
+
+          const itemsCompletos = data.items.map(it => {
+            const cod = String(it.codigo || "").trim().toUpperCase();
+            const match = (examenesDB || []).find(
+              ex => String(ex.codigo || "").trim().toUpperCase() === cod
+            );
+            if (match) return match;
+
+            // Respaldo por si algún código ya no existe en el catálogo
+            return {
+              ...it,
+              articulo: it.articulo || it.descripcion || it.nombre || cod,
+              precio_normal: Number(it.precio_normal ?? it.precio ?? 0),
+              precio_convenio: Number(it.precio_convenio ?? it.precio ?? 0),
+            };
+          });
+
+          setCarritoExamenes(itemsCompletos);
+        } else {
+          setCarritoExamenes([]);
+        }
+      }
 
       if (data.cupon_code && data.cupon_code !== 'N/A' && data.cupon_code !== null) {
         const { data: cupData } = await supabase.from('cupones').select('*').eq('codigo', data.cupon_code).maybeSingle();
